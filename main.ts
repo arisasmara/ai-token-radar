@@ -92,3 +92,5 @@ process.stdout.write(
   `token radar: model ${MODEL_VERSION}, ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} on the watchlist, ${board.length} rows scored (${radar.early_size} early, ${radar.live_size} live set aside)\n` +
     `token radar: wrote ${join(out, 'board.json')}, ${join(out, 'data.js')}, ${join(out, 'dashboard')} (3 files), ${join(out, 'screenshots')} (${shots.length} images) and ${join(out, 'dossier.json')}\n`,
 );
+
+// Entry-point touch-up 2026-12-01 08:52 WITA — restoring an authored line for the resubmit
