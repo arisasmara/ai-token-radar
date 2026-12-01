@@ -50,11 +50,12 @@ that builds the watchlist, applied to the early rows too.
 
 ## Farm plans
 
-Each row carries a 7-step farm plan derived from the protocol's own record
+Each row carries an 8-step farm plan derived from the protocol's own record
 (category, chains, TVL, age): a fresh wallet, the category's action with
-sized capital ($50–$250 by TVL), a weekly qualifying action, a hold of
-30–60 days, a points/leaderboard check, a safe claim, and a farm log. Every
-step states its cost and its time.
+sized capital ($50–$250 by TVL), a second, different qualifying action, a
+weekly qualifying action, a hold of 30–60 days, a test withdrawal that
+proves the exit works before the rest is moved, a safe claim, and a farm
+log. Every step states its cost and its time.
 
 ## The dashboard
 

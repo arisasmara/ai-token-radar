@@ -169,7 +169,8 @@ tbody tr:last-child td { border-bottom: 0; }
 .detail-section h3 { margin-bottom: var(--step-2); }
 .equation { display: grid; gap: var(--step-2); font-family: var(--font-num); font-size: 13px; }
 .equation div { display: flex; justify-content: space-between; gap: var(--step-3); }
-.equation span { color: var(--muted); }
+.equation span { color: var(--muted); flex: none; }
+.equation b { min-width: 0; overflow-wrap: anywhere; text-align: right; }
 .equation .match-ok { color: var(--green); }
 .equation .match-bad { color: var(--red); }
 .steps { margin: 0; padding-left: var(--step-5); display: grid; gap: var(--step-3); }

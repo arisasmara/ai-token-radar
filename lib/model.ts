@@ -170,6 +170,8 @@ export interface RadarData {
   watchlist: string[];
   overall_multiple: number;
   category_multiples: Record<string, number>;
+  category_counts: Record<string, number>;
+  overall_live: number;
   rows: RadarRow[];
   live: LiveRow[];
 }
@@ -217,16 +219,21 @@ export function isLive(p: SnapshotProtocol): boolean {
 }
 
 /** The market's own multiples, computed from the snapshot at runtime: one per category with enough
- *  live protocols, and the overall median as the fallback for every other category. */
+ *  live protocols, and the overall median as the fallback for every other category. `liveCounts`
+ *  records how many live protocols each category's multiple rests on, so the dashboard can say
+ *  openly when a multiple is the global median because a category has too few comparables. */
 export interface CategoryMultiples {
   overall: number;
   byCategory: Map<string, number>;
+  liveCounts: Map<string, number>;
+  overallLive: number;
 }
 
 export function categoryMultiples(snapshot: Snapshot, model: ModelConstants = MODEL): CategoryMultiples {
   const live = snapshot.protocols.filter(isLive);
   const overall = median(live.map((p) => p.mcap_usd! / p.tvl_usd)) ?? FALLBACK_MULTIPLE;
   const byCategory = new Map<string, number>();
+  const liveCounts = new Map<string, number>();
   const ratios = new Map<string, number[]>();
   for (const p of live) {
     const key = p.category ?? '';
@@ -235,12 +242,13 @@ export function categoryMultiples(snapshot: Snapshot, model: ModelConstants = MO
     else list.push(p.mcap_usd! / p.tvl_usd);
   }
   for (const [category, values] of ratios) {
+    liveCounts.set(category, values.length);
     if (values.length >= model.category_min_live) {
       const m = median(values);
       if (m !== null) byCategory.set(category, clampMultiple(m, model));
     }
   }
-  return { overall: clampMultiple(overall, model), byCategory };
+  return { overall: clampMultiple(overall, model), byCategory, liveCounts, overallLive: live.length };
 }
 
 /** The multiple one protocol is scored with: its category's, or the overall median when its category
@@ -481,6 +489,48 @@ function actionFor(p: SnapshotProtocol, capital: number, chain: string): string 
   }
 }
 
+/** The category's second, different qualifying action: a farmer who only ever does one thing looks
+ *  like a bot. It must differ from the first action and from the weekly repeat. */
+function secondActionFor(p: SnapshotProtocol, capital: number, chain: string): string {
+  const name = p.name;
+  switch (categoryKind(p)) {
+    case 'lending':
+      return `Supply a second, smaller deposit to a different lending market on ${name}, so the wallet shows activity in more than one pool.`;
+    case 'cdp':
+      return `Deposit a second collateral type into the ${name} vault, or open a second small vault, so the account shows more than one collateral position.`;
+    case 'collateral':
+      return `Supply a second collateral asset to ${name}, so the account holds more than one collateral type.`;
+    case 'dex':
+      return `Swap a small amount through a second pool on ${name}, so the wallet shows trading in more than one pair.`;
+    case 'yield':
+      return `Deposit a small amount into a second vault on ${name}, so the account holds more than one vault share.`;
+    case 'bridge':
+      return `Use the bridged funds in a second app on the destination chain, so the wallet shows activity beyond the bridge itself.`;
+    case 'staking':
+      return `Delegate a small amount to a second validator or staking pool through ${name}.`;
+    case 'derivatives':
+      return `Open a second, smaller hedge in a different market on ${name}, so the account shows more than one position.`;
+    case 'prediction':
+      return `Place a small position on a second market on ${name}, so the account shows activity in more than one market.`;
+    case 'curator':
+      return `Vote on the vault's latest allocation proposal, or review and approve its new strategy, so the account shows governance activity.`;
+    case 'rwa':
+      return `Redeem a small part of the ${name} yield asset and mint it again, so the account shows a full mint-redeem cycle.`;
+    case 'insurance':
+      return `Buy a second, smaller cover for a different risk on ${name}.`;
+    case 'basis':
+      return `Deposit a small amount into ${name}'s second basis vault or a different strategy on the protocol.`;
+    case 'payments':
+      return `Set up a recurring payment or a second payment route through ${name}.`;
+    case 'chain':
+      return `Use a second native app on ${name}, so the wallet shows activity in more than one app.`;
+    case 'stable':
+      return `Redeem a small amount of the stable asset and mint it again, so the account shows a full cycle.`;
+    default:
+      return `Make a second, different on-chain action in the same app, such as a swap, a vote or a claim.`;
+  }
+}
+
 /** The category's weekly action: the repeat that keeps the account counted. */
 function weeklyActionFor(p: SnapshotProtocol): string {
   switch (categoryKind(p)) {
@@ -522,8 +572,10 @@ function weeklyActionFor(p: SnapshotProtocol): string {
 }
 
 /**
- * A protocol's farm plan: seven steps, each an action with a cost and a time. The plan is derived from
+ * A protocol's farm plan: eight steps, each an action with a cost and a time. The plan is derived from
  * the protocol's own record (category, chains, TVL, age), never from a hand-written list of names.
+ * Step 3 is a second, different qualifying action (not a repeat of step 2); step 6 is the
+ * test-withdrawal that proves the exit works before the rest is moved.
  */
 export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
   const chain = chainOf(p);
@@ -542,6 +594,11 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
       time: '15 minutes to set up',
     },
     {
+      text: secondActionFor(p, capital, chain),
+      cost: 'about $2 of gas',
+      time: '10 minutes',
+    },
+    {
       text: weeklyActionFor(p),
       cost: 'about $2 of gas a week',
       time: '10 minutes a week',
@@ -552,6 +609,11 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
       time: `${hold} days`,
     },
     {
+      text: `Withdraw a small test amount first and confirm it lands before withdrawing the rest; use only the protocol's own site and never pay anyone to claim.`,
+      cost: 'gas of one test withdrawal',
+      time: '10 minutes',
+    },
+    {
       text: `Before you withdraw, open the protocol's own points or rewards page and claim only from the link it publishes.`,
       cost: 'no fee to check, and never pay to claim',
       time: '10 minutes',
@@ -560,11 +622,6 @@ export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
       text: `Write the wallet, the dates and every transaction in a farm log so you can repeat the position or unwind it.`,
       cost: 'nothing but the log',
       time: '5 minutes',
-    },
-    {
-      text: `Check ${p.name}'s points or leaderboard page each week and finish any social quest it lists, such as following its account or joining its community.`,
-      cost: 'no fee to check; gas only for on-chain quests',
-      time: '10 minutes a week',
     },
   ];
 }
@@ -617,6 +674,10 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
   for (const [category, value] of [...multiples.byCategory.entries()].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))) {
     category_multiples[category] = value;
   }
+  const category_counts: Record<string, number> = {};
+  for (const [category, count] of [...multiples.liveCounts.entries()].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))) {
+    category_counts[category] = count;
+  }
   const radar: RadarData = {
     as_of: snapshot.as_of,
     source: snapshot.source,
@@ -630,6 +691,8 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     watchlist: [...snapshot.watchlist],
     overall_multiple: multiples.overall,
     category_multiples,
+    category_counts,
+    overall_live: multiples.overallLive,
     rows: board.map(radarRow),
     live,
   };

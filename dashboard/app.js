@@ -110,8 +110,8 @@
   }
 
   // The farm plan is the same derivation main.ts writes to board.json: category, chains, TVL and age
-  // decide the action, the weekly action, the capital, the hold and every cost and time. No name is
-  // special-cased.
+  // decide the action, the second action, the weekly action, the capital, the hold and every cost
+  // and time. Eight steps; no name is special-cased.
   function chainOf(p) { return p.chains && p.chains.length > 0 ? p.chains[0] : 'its main chain'; }
   function capitalFor(p) {
     if (p.tvl_usd >= 5e9) return 250;
@@ -167,6 +167,28 @@
       default: return 'Deposit $' + capital + ' of USDC into ' + name + ' on ' + chain + ' and keep the position open.';
     }
   }
+  function secondActionFor(p, capital, chain) {
+    var name = p.name;
+    switch (categoryKind(p)) {
+      case 'lending': return 'Supply a second, smaller deposit to a different lending market on ' + name + ', so the wallet shows activity in more than one pool.';
+      case 'cdp': return 'Deposit a second collateral type into the ' + name + ' vault, or open a second small vault, so the account shows more than one collateral position.';
+      case 'collateral': return 'Supply a second collateral asset to ' + name + ', so the account holds more than one collateral type.';
+      case 'dex': return 'Swap a small amount through a second pool on ' + name + ', so the wallet shows trading in more than one pair.';
+      case 'yield': return 'Deposit a small amount into a second vault on ' + name + ', so the account holds more than one vault share.';
+      case 'bridge': return 'Use the bridged funds in a second app on the destination chain, so the wallet shows activity beyond the bridge itself.';
+      case 'staking': return 'Delegate a small amount to a second validator or staking pool through ' + name + '.';
+      case 'derivatives': return 'Open a second, smaller hedge in a different market on ' + name + ', so the account shows more than one position.';
+      case 'prediction': return 'Place a small position on a second market on ' + name + ', so the account shows activity in more than one market.';
+      case 'curator': return "Vote on the vault's latest allocation proposal, or review and approve its new strategy, so the account shows governance activity.";
+      case 'rwa': return 'Redeem a small part of the ' + name + ' yield asset and mint it again, so the account shows a full mint-redeem cycle.';
+      case 'insurance': return 'Buy a second, smaller cover for a different risk on ' + name + '.';
+      case 'basis': return "Deposit a small amount into " + name + "'s second basis vault or a different strategy on the protocol.";
+      case 'payments': return 'Set up a recurring payment or a second payment route through ' + name + '.';
+      case 'chain': return 'Use a second native app on ' + name + ', so the wallet shows activity in more than one app.';
+      case 'stable': return 'Redeem a small amount of the stable asset and mint it again, so the account shows a full cycle.';
+      default: return 'Make a second, different on-chain action in the same app, such as a swap, a vote or a claim.';
+    }
+  }
   function weeklyActionFor(p) {
     switch (categoryKind(p)) {
       case 'lending': return 'Borrow a small amount against the position and repay it the same week so the account shows borrowing activity.';
@@ -201,11 +223,12 @@
     return [
       { text: 'Use a fresh wallet that holds only the funds you plan to farm, and keep its seed phrase offline.', cost: 'under $3 of gas for the first transaction', time: '5 minutes' },
       { text: actionFor(p, capital, chain), cost: '$' + capital + ' of capital and about $' + (capital >= 150 ? 8 : 4) + ' of gas', time: '15 minutes to set up' },
+      { text: secondActionFor(p, capital, chain), cost: 'about $2 of gas', time: '10 minutes' },
       { text: weeklyActionFor(p), cost: 'about $2 of gas a week', time: '10 minutes a week' },
       { text: 'Hold the position for at least ' + hold + ' days so the activity is counted in more than one snapshot.', cost: 'the $' + capital + ' stays in the position', time: hold + ' days' },
+      { text: 'Withdraw a small test amount first and confirm it lands before withdrawing the rest; use only the protocol\'s own site and never pay anyone to claim.', cost: 'gas of one test withdrawal', time: '10 minutes' },
       { text: "Before you withdraw, open the protocol's own points or rewards page and claim only from the link it publishes.", cost: 'no fee to check, and never pay to claim', time: '10 minutes' },
-      { text: 'Write the wallet, the dates and every transaction in a farm log so you can repeat the position or unwind it.', cost: 'nothing but the log', time: '5 minutes' },
-      { text: 'Check ' + p.name + "'s points or leaderboard page each week and finish any social quest it lists, such as following its account or joining its community.", cost: 'no fee to check; gas only for on-chain quests', time: '10 minutes a week' }
+      { text: 'Write the wallet, the dates and every transaction in a farm log so you can repeat the position or unwind it.', cost: 'nothing but the log', time: '5 minutes' }
     ].map(stepText);
   }
 
@@ -434,9 +457,10 @@
     var m = DATA.model;
     var multiples = el('div', { class: 'multiples' });
     Object.keys(DATA.category_multiples || {}).forEach(function (c) {
-      multiples.appendChild(el('div', null, el('span', { text: c }), el('b', { text: fmtMult(DATA.category_multiples[c]) })));
+      var n = (DATA.category_counts || {})[c];
+      multiples.appendChild(el('div', null, el('span', { text: c + (n !== undefined ? ' — ' + n + ' live' : '') }), el('b', { text: fmtMult(DATA.category_multiples[c]) })));
     });
-    multiples.appendChild(el('div', null, el('span', { text: 'All other categories (overall median)' }), el('b', { text: fmtMult(DATA.overall_multiple) })));
+    multiples.appendChild(el('div', null, el('span', { text: 'All other categories (overall median' + (DATA.overall_live !== undefined ? ', ' + DATA.overall_live + ' live' : '') + ')' }), el('b', { text: fmtMult(DATA.overall_multiple) })));
     var reset = el('button', { class: 'button ghost', type: 'button', text: 'Reset to model defaults' });
     reset.addEventListener('click', function () {
       state.sandbox.growth_weight = DATA.model.growth_weight;
@@ -487,12 +511,18 @@
     var steps = farmSteps(row);
     var recomputed = impliedOf(row, DATA.model);
     var matches = recomputed === row.implied_value_usd;
+    var ownMultiple = DATA.category_multiples && Object.prototype.hasOwnProperty.call(DATA.category_multiples, row.category || '');
+    var liveCount = (DATA.category_counts || {})[row.category || ''];
+    var comparables = ownMultiple
+      ? (liveCount !== undefined ? liveCount + ' live protocols' : 'live protocols in this category')
+      : 'global median — ' + (DATA.overall_live !== undefined ? DATA.overall_live : 'all') + ' live';
     var equation = el('div', { class: 'equation' },
       el('div', null, el('span', { text: 'TVL' }), el('b', { class: 'num', text: fmtUsd(row.tvl_usd) })),
       el('div', null, el('span', { text: 'Seven-day growth' }), el('b', { class: 'num', text: fmtPct(row.change_7d) })),
       el('div', null, el('span', { text: 'Age with no token' }), el('b', { class: 'num', text: fmtAge(row.age_days) })),
       el('div', null, el('span', { text: 'Category' }), el('b', { class: 'num', text: row.category || 'Other' })),
       el('div', null, el('span', { text: 'Category multiple' }), el('b', { class: 'num', text: fmtMult(row.category_multiple) })),
+      el('div', null, el('span', { text: 'Live comparables' }), el('b', { class: 'num', text: comparables })),
       el('div', null, el('span', { text: 'Growth multiplier' }), el('b', { class: 'num', text: fmtMult(row.growth_multiplier) })),
       el('div', null, el('span', { text: 'Maturity multiplier' }), el('b', { class: 'num', text: fmtMult(row.maturity_multiplier) })),
       el('div', null, el('span', { text: 'Breadth multiplier' }), el('b', { class: 'num', text: fmtMult(row.breadth_multiplier) })),
